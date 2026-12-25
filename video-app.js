@@ -90,7 +90,7 @@ async function processItem(it) {
   const setP = (p, txt) => { it.progress = p; if (txt) it.msg = txt; render(it); updateTotals(); };
   setP(0.01, 'Reading file…');
   const buf = await it.file.arrayBuffer();
-  const { mp4, info, got } = demux(buf);
+  const { mp4, info, got } = await demux(buf);
   const vt = info.videoTracks[0], at = info.audioTracks[0];
   const vs = got[vt.id], as = at ? got[at.id] : [];
   if (!vs.length) throw new Error('Video track is empty');
