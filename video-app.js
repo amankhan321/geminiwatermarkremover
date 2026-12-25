@@ -162,7 +162,7 @@ async function processItem(it) {
   const target = new ArrayBufferTarget();
   const muxer = new Muxer({
     target,
-    video: { codec: 'avc', width: W, height: H, frameRate: fps },
+    video: { codec: 'avc', width: W, height: H },
     audio: audio ? { codec: 'aac', numberOfChannels: audio.channels, sampleRate: audio.rate } : undefined,
     fastStart: 'in-memory',
     firstTimestampBehavior: 'offset',
