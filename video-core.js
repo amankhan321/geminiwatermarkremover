@@ -9,6 +9,9 @@
 // pixels around it, and fit `a` per pixel by least squares across samples.
 // Pure functions on RGBA buffers: browser main thread, worker or Node.
 
+import { ready as engineReady, alphaFor } from './engine.js';
+export const ready = engineReady;
+
 // Part of the frame that is searched (bottom-right corner, as fractions).
 export const SEARCH = { x0: 0.5, y0: 0.55 };
 
@@ -101,14 +104,94 @@ function fillChannel(rgba, w, h, mask, ch, out, iters) {
 // and chroma toward neutral, each with its own alpha.
 function toLuma(p, n) { for (let i = 0; i < n; i++) p[i * 4] = 0.299 * p[i * 4] + 0.587 * p[i * 4 + 1] + 0.114 * p[i * 4 + 2]; }
 
+
+// Least-squares alpha per pixel on luma over a box of the search region:
+//   Y - O = a (255 - O),  O = what the surroundings say is under the mark.
+function fitAlpha(samples, rw, bx, by, bw, bh, mask) {
+  const num = new Float64Array(bw * bh), den = new Float64Array(bw * bh);
+  const patch = new Uint8ClampedArray(bw * bh * 4), fill = new Float32Array(bw * bh);
+  const iters = Math.max(40, Math.min(160, Math.max(bw, bh)));
+  for (const s of samples) {
+    for (let y = 0; y < bh; y++) patch.set(s.subarray(((by + y) * rw + bx) * 4, ((by + y) * rw + bx + bw) * 4), y * bw * 4);
+    toLuma(patch, bw * bh);
+    fillChannel(patch, bw, bh, mask, 0, fill, iters);
+    for (let i = 0; i < bw * bh; i++) {
+      if (!mask[i]) continue;
+      const O = fill[i], W = patch[i * 4], d = 255 - O;
+      num[i] += (W - O) * d; den[i] += d * d;
+    }
+  }
+  return { num, den };
+}
+
+// Gemini / Veo sparkle: known shape, scales with the frame (72 px at 1080p,
+// 108 or 144 px from the bottom-right corner). Checked against the clip itself.
+function knownSparkle(samples, rw, rh, frame) {
+  const { W, H, rx, ry } = frame, k = Math.min(W, H) / 1080;
+  const size = Math.max(24, Math.round(72 * k));
+  const seen = new Set();
+  let best = null;
+  const tryAt = (variant, ax, ay) => {
+    if (ax < 6 || ay < 6 || ax + size + 6 > rw || ay + size + 6 > rh) return null;
+    const key = variant + ax + ',' + ay; if (seen.has(key)) return null; seen.add(key);
+    const pad = 6, bx = ax - pad, by = ay - pad, bw = size + 2 * pad, bh = size + 2 * pad;
+    const A = alphaFor(variant, size);
+    const ref = new Float32Array(bw * bh), mask = new Uint8Array(bw * bh);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) ref[(y + pad) * bw + x + pad] = A[y * size + x];
+    for (let i = 0; i < bw * bh; i++) mask[i] = ref[i] > 0.01 ? 1 : 0;
+    const dm = dilate(mask, bw, bh, 2);
+    const { num, den } = fitAlpha(samples, rw, bx, by, bw, bh, dm);
+    // correlate the measured alpha with the known shape, and get the overall gain
+    let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0, n = 0, gn = 0, gd = 0;
+    for (let i = 0; i < bw * bh; i++) {
+      if (!dm[i] || den[i] <= 0) continue;
+      const a = num[i] / den[i], b = ref[i];
+      sa += a; sb += b; saa += a * a; sbb += b * b; sab += a * b; n++;
+      gn += num[i] * b; gd += den[i] * b * b;
+    }
+    const cov = sab - (sa * sb) / n, va = saa - (sa * sa) / n, vb = sbb - (sb * sb) / n;
+    const ncc = va > 0 && vb > 0 ? cov / Math.sqrt(va * vb) : 0;
+    const r = { ncc, gain: gd > 0 ? gn / gd : 0, bx, by, bw, bh, ref, dm, variant, ax, ay };
+    if (!best || ncc > best.ncc) best = r;
+    return r;
+  };
+  // coarse: each known layout; fine: ±2 px around the best one
+  for (const margin of [108, 144, 64, 192]) for (const variant of ['V1', 'V2']) {
+    const m = Math.round(margin * k);
+    tryAt(variant, W - m - size - rx, H - m - size - ry);
+  }
+  if (best && best.ncc > 0.3) {
+    const c = best;
+    for (let dy = -2; dy <= 2; dy += 1) for (let dx = -2; dx <= 2; dx += 1) if (Math.abs(dx) + Math.abs(dy) <= 2) tryAt(c.variant, c.ax + dx, c.ay + dy);
+  }
+  if (!best || best.ncc < 0.55 || best.gain < 0.25) return null;
+  const g = Math.min(1.3, best.gain), alpha = new Float32Array(best.bw * best.bh);
+  for (let i = 0; i < alpha.length; i++) alpha[i] = Math.min(MAX_A, best.ref[i] * g);
+  return {
+    found: true, kind: 'sparkle', box: { x: best.bx, y: best.by, w: best.bw, h: best.bh },
+    alpha, alphaC: boxBlur(alpha, best.bw, best.bh, 1), mask: best.dm, score: best.ncc, meanAlpha: g,
+  };
+}
+
 // ---------- detection + alpha fit ----------
 /**
  * samples: array of RGBA Uint8ClampedArray, each rw×rh (the search region).
  * Returns { found, reason?, box:{x,y,w,h} (region coords), alpha, mask, score }.
  */
-export function analyze(samples, rw, rh) {
+export function analyze(samples, rw, rh, frame) {
   const N = samples.length, P = rw * rh;
   if (N < 4) return { found: false, reason: 'clip too short' };
+  if (frame) { const k = knownSparkle(samples, rw, rh, frame); if (k) return k; }
+  for (const strict of [0, 1, 2]) {
+    const r = analyzeFree(samples, rw, rh, strict);
+    if (r.found || r.reason !== 'no watermark found') return r;
+  }
+  return { found: false, reason: 'no watermark found' };
+}
+
+// Shape-free search: any fixed white overlay (Veo text mark, other layouts).
+function analyzeFree(samples, rw, rh, strict) {
+  const N = samples.length, P = rw * rh;
 
   // 1. per-pixel minimum brightness over time: the mark lifts it, scenery doesn't stay bright.
   //    Plus the mean *signed* gradient: moving scenery cancels out, the fixed mark's edges add up.
@@ -135,8 +218,8 @@ export function analyze(samples, rw, rh) {
     lift[i] = minL[i] - bg[i];
     const e = Math.hypot(gx[i], gy[i]);          // consistent edge strength
     const consist = gm[i] > 0 ? e / gm[i] : 0;   // 1 = never moves
-    edge[i] = consist > 0.6 && e > 24 ? e : 0;
-    cand[i] = edge[i] > 0 || (lift[i] > 9 && consist > 0.35) ? 1 : 0;
+    edge[i] = consist > [0.6, 0.8, 0.9][strict] && e > [24, 36, 48][strict] ? e : 0;
+    cand[i] = edge[i] > 0 || (lift[i] > [9, 14, 20][strict] && consist > [0.35, 0.6, 0.75][strict]) ? 1 : 0;
   }
 
   // 3. group nearby strokes (letters of "Veo", arms of the sparkle) and pick the best group.
@@ -170,21 +253,8 @@ export function analyze(samples, rw, rh) {
   }
   const mask = dilate(core, bw, bh, 2);
 
-  // 5. least-squares alpha per pixel on luma:  Y - O = a (255 - O)
-  //    (chroma is subsampled by the codec, so it gets a softened copy of this map)
-  const num = new Float64Array(bw * bh), den = new Float64Array(bw * bh);
-  const patch = new Uint8ClampedArray(bw * bh * 4), fill = new Float32Array(bw * bh);
-  const iters = Math.max(40, Math.min(160, Math.max(bw, bh)));
-  for (const s of samples) {
-    for (let y = 0; y < bh; y++) patch.set(s.subarray(((by + y) * rw + bx) * 4, ((by + y) * rw + bx + bw) * 4), y * bw * 4);
-    toLuma(patch, bw * bh);
-    fillChannel(patch, bw, bh, mask, 0, fill, iters);
-    for (let i = 0; i < bw * bh; i++) {
-      if (!mask[i]) continue;
-      const O = fill[i], W = patch[i * 4], d = 255 - O;
-      num[i] += (W - O) * d; den[i] += d * d;
-    }
-  }
+  // 5. least-squares alpha per pixel (chroma gets a softened copy: the codec subsamples it)
+  const { num, den } = fitAlpha(samples, rw, bx, by, bw, bh, mask);
   const alpha = new Float32Array(bw * bh);
   for (let i = 0; i < bw * bh; i++) if (mask[i] && den[i] > 0) alpha[i] = Math.max(0, Math.min(MAX_A, num[i] / den[i]));
   const alphaC = boxBlur(alpha, bw, bh, 1);
@@ -194,7 +264,7 @@ export function analyze(samples, rw, rh) {
   acore /= ncore || 1;
   if (acore < 0.06) return { found: false, reason: 'no watermark found' };
 
-  return { found: true, box: { x: bx, y: by, w: bw, h: bh }, alpha, alphaC, mask, score: best.score, meanAlpha: acore };
+  return { found: true, kind: 'overlay', box: { x: bx, y: by, w: bw, h: bh }, alpha, alphaC, mask, score: best.score, meanAlpha: acore };
 }
 
 /** Clean one frame patch in place (RGBA, box-sized). `alphaC` = chroma alpha (defaults to alpha). */
@@ -242,4 +312,22 @@ function polish(patch, w, h, alpha, mask) {
       patch[i * 4 + ch] = src[i * 4 + ch] * (1 - t) + v[4] * t;
     }
   }
+}
+
+/**
+ * Strength of the mark in this frame relative to the measured map (fades in/out
+ * from black dim the mark with the picture). ~1 normally, → 0 during a fade.
+ */
+export function frameGain(patch, w, h, alpha, mask, buf) {
+  const lum = buf?.lum || new Uint8ClampedArray(w * h * 4), fill = buf?.fill || new Float32Array(w * h);
+  const hard = buf?.hard || (() => { const m = new Uint8Array(w * h); for (let i = 0; i < w * h; i++) m[i] = mask[i] && alpha[i] > 0.02 ? 1 : 0; return dilate(m, w, h, 1); })();
+  lum.set(patch); toLuma(lum, w * h);
+  fillChannel(lum, w, h, hard, 0, fill, Math.max(30, Math.min(100, Math.max(w, h))));
+  let n = 0, d = 0;
+  for (let i = 0; i < w * h; i++) {
+    const a = alpha[i]; if (a < 0.12) continue;
+    const O = fill[i], t = a * (255 - O);
+    n += t * (lum[i * 4] - O); d += t * t;
+  }
+  return { gain: d > 0 ? Math.max(0, Math.min(1.25, n / d)) : 1, buf: { lum, fill, hard } };
 }

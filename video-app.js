@@ -2,7 +2,7 @@
 // demux (mp4box) → decode (WebCodecs) → find + unblend mark (video-core) →
 // encode H.264 (WebCodecs) → mux MP4 with the original audio (mp4-muxer).
 // Everything stays in this tab.
-import { analyze, cleanPatch, SEARCH } from './video-core.js';
+import { analyze, cleanPatch, frameGain, ready, SEARCH } from './video-core.js';
 import { Muxer, ArrayBufferTarget } from './vendor/mp4-muxer.mjs';
 
 const $ = (s) => document.querySelector(s);
@@ -138,7 +138,8 @@ async function processItem(it) {
 
   setP(0.16, 'Measuring the mark…');
   await sleep(0);
-  const det = analyze(samples, rw, rh);
+  await ready();
+  const det = analyze(samples, rw, rh, { W, H, rx, ry });
   if (!det.found) {
     it.status = 'skipped'; it.msg = 'No Veo / Gemini watermark found — left untouched';
     return;
@@ -176,6 +177,9 @@ async function processItem(it) {
   const canvas = new OffscreenCanvas(W, H);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const gop = Math.max(1, Math.round(fps * 2));
+  // per-frame strength (fades from/to black dim the mark with the picture)
+  const aS = new Float32Array(det.alpha.length), cS = new Float32Array(det.alpha.length);
+  let gain = 1, gbuf, gFirst = true;
   const decoder = new VideoDecoder({
     output: (frame) => {
       try {
@@ -183,8 +187,15 @@ async function processItem(it) {
         const ts = frame.timestamp, d = frame.duration ?? Math.round(1e6 / fps);
         frame.close();
         const img = ctx.getImageData(bx, by, bw, bh);
-        cleanPatch(img.data, bw, bh, det.alpha, det.mask, det.alphaC);
-        ctx.putImageData(img, bx, by);
+        const fg = frameGain(img.data, bw, bh, det.alpha, det.mask, gbuf); gbuf = fg.buf;
+        gain = gFirst ? fg.gain : 0.5 * gain + 0.5 * fg.gain; gFirst = false;
+        const g = Math.abs(gain - 1) < 0.12 ? 1 : gain;
+        if (g > 0.04) {
+          let al = det.alpha, ac = det.alphaC;
+          if (g !== 1) { for (let i = 0; i < aS.length; i++) { aS[i] = Math.min(0.9, det.alpha[i] * g); cS[i] = Math.min(0.9, det.alphaC[i] * g); } al = aS; ac = cS; }
+          cleanPatch(img.data, bw, bh, al, det.mask, ac);
+          ctx.putImageData(img, bx, by);
+        }
         const out = new VideoFrame(canvas, { timestamp: ts, duration: d });
         encoder.encode(out, { keyFrame: done % gop === 0 });
         out.close();

@@ -94,7 +94,7 @@ function resizeSquare(src, n, m) {
   return out;
 }
 
-function alphaFor(variant, size) {
+export function alphaFor(variant, size) {
   const key = `${variant}:${size}`;
   let a = alphaCache.get(key);
   if (a) return a;
