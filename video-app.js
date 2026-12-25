@@ -140,6 +140,7 @@ async function processItem(it) {
   await sleep(0);
   await ready();
   const det = analyze(samples, rw, rh, { W, H, rx, ry });
+  it.debug = { samples: samples.length, W, H, rx, ry, kind: det.kind, reason: det.reason, score: det.score };
   if (!det.found) {
     it.status = 'skipped'; it.msg = 'No Veo / Gemini watermark found — left untouched';
     return;
@@ -268,7 +269,7 @@ function addFiles(list) {
   updateTotals();
   run();
 }
-window.__sparklessAddFiles = addFiles; // handy for testing from the console
+window.__sparklessAddFiles = addFiles; window.__sparklessItems = items; // handy for testing from the console
 
 async function run() {
   if (running || !supported) return;
