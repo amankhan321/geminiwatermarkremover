@@ -72,6 +72,11 @@ async function viaEmbed(sc) {
 module.exports = async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const sc = shortcodeOf(req.query.url);
+  if (req.query.debug === 'embed' && sc) {
+    const r = await fetch(`https://www.instagram.com/p/${sc}/embed/captioned/`, { headers: { 'User-Agent': UA, Accept: 'text/html' } });
+    const h = await r.text();
+    return res.status(200).json({ status: r.status, len: h.length, keys: ['contextJSON','video_url','display_url','EmbeddedMediaImage','gql_data','shortcode_media'].map(k=>[k,h.indexOf(k)]), sample: h.slice(h.indexOf('EmbeddedMediaImage')-200, h.indexOf('EmbeddedMediaImage')+400) });
+  }
   if (!sc) return res.status(400).json({ error: 'Paste a link to an Instagram post, reel or video.' });
   const errors = [];
   for (const f of [viaGraphQL, viaEmbed]) {
