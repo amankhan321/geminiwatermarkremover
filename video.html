@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bulk Veo & Gemini Video Watermark Remover — Sparkless</title>
+<meta name="description" content="Remove the Veo text mark and the Gemini sparkle from many AI videos at once. Runs in your browser — nothing is uploaded, audio and resolution kept.">
+<meta name="theme-color" content="#07070c">
+<meta property="og:title" content="Sparkless Video — Bulk Veo & Gemini Watermark Remover">
+<meta property="og:description" content="Drop a folder of Veo / Gemini clips, get them back clean. On-device, audio kept, free.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%238b6cff'/%3E%3Cstop offset='1' stop-color='%2336e2ff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%2307070c'/%3E%3Cpath d='M32 10C33.6 22 42 30.4 54 32 42 33.6 33.6 42 32 54 30.4 42 22 33.6 10 32 22 30.4 30.4 22 32 10Z' fill='url(%23g)'/%3E%3Cpath d='M14 50 50 14' stroke='%2307070c' stroke-width='7' stroke-linecap='round'/%3E%3Cpath d='M14 50 50 14' stroke='%23fff' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#07070c; --bg2:#0c0c14; --panel:rgba(255,255,255,.035); --panel2:rgba(255,255,255,.06);
+  --line:rgba(255,255,255,.08); --line2:rgba(255,255,255,.14);
+  --text:#f2f1f7; --muted:#9a98ad; --dim:#6b6980;
+  --v:#8b6cff; --c:#36e2ff; --p:#ff6ad5; --ok:#3ef0a6; --warn:#ffc65c; --bad:#ff6b7f;
+  --grad:linear-gradient(110deg,var(--v),var(--c) 55%,var(--p));
+  --r:18px; --ease:cubic-bezier(.2,.8,.2,1);
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 "Inter Tight",system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+a{color:inherit}
+button{font:inherit;color:inherit;cursor:pointer}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.serif{font-family:"Instrument Serif",Georgia,serif;font-weight:400}
+.wrap{max-width:1240px;margin:0 auto;padding:0 24px}
+
+/* ---------- ambient background ---------- */
+.aurora{position:fixed;inset:-20vmax;z-index:-2;pointer-events:none;filter:blur(80px) saturate(140%);opacity:.55;transform:translateZ(0)}
+.aurora i{position:absolute;border-radius:50%;mix-blend-mode:screen;animation:drift 26s var(--ease) infinite alternate}
+.aurora i:nth-child(1){width:46vmax;height:46vmax;left:8%;top:-4%;background:radial-gradient(circle,#5b3dff 0,transparent 62%)}
+.aurora i:nth-child(2){width:40vmax;height:40vmax;right:2%;top:8%;background:radial-gradient(circle,#0fb5d6 0,transparent 60%);animation-duration:32s;animation-delay:-8s}
+.aurora i:nth-child(3){width:34vmax;height:34vmax;left:36%;top:38%;background:radial-gradient(circle,#c13ca6 0,transparent 60%);animation-duration:38s;animation-delay:-14s;opacity:.7}
+@keyframes drift{0%{transform:translate(0,0) scale(1)}50%{transform:translate(6vmax,4vmax) scale(1.12)}100%{transform:translate(-5vmax,7vmax) scale(.94)}}
+.grain{position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.07;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+.gridlines{position:fixed;inset:0;z-index:-1;pointer-events:none;background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:72px 72px;mask-image:radial-gradient(ellipse 80% 55% at 50% 0%,#000 30%,transparent 75%);opacity:.5}
+
+/* ---------- nav ---------- */
+nav.top{position:sticky;top:0;z-index:40;backdrop-filter:blur(14px) saturate(160%);background:rgba(7,7,12,.6);border-bottom:1px solid var(--line)}
+nav.top .wrap{display:flex;align-items:center;gap:18px;height:64px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.02em;font-size:18px;text-decoration:none}
+.brand .mark{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:#111018;border:1px solid var(--line2);box-shadow:0 0 24px rgba(139,108,255,.35)}
+nav.top .links{margin-left:auto;display:flex;gap:6px;align-items:center}
+nav.top .links a{text-decoration:none;color:var(--muted);padding:8px 12px;border-radius:10px;font-size:14px;transition:.2s}
+nav.top .links a:hover{color:var(--text);background:var(--panel2)}
+.pill{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;padding:6px 11px;border-radius:999px;border:1px solid var(--line2);background:var(--panel);color:var(--muted)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--ok)}
+
+/* ---------- hero ---------- */
+.hero{padding:72px 0 40px}
+.hero .wrap{display:grid;grid-template-columns:1.05fr .95fr;gap:56px;align-items:center}
+.eyebrow{display:inline-flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);padding:6px 14px 6px 6px;border:1px solid var(--line2);border-radius:999px;background:var(--panel)}
+.eyebrow b{font-weight:600;color:#0b0b12;background:var(--grad);padding:3px 9px;border-radius:999px;font-size:11.5px;letter-spacing:.04em}
+h1{font-size:clamp(42px,6.2vw,78px);line-height:.98;letter-spacing:-.045em;margin:22px 0 20px;font-weight:600}
+h1 .serif{font-style:italic;letter-spacing:-.02em;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent;padding-right:.08em}
+.lede{font-size:18px;color:var(--muted);max-width:540px;margin:0 0 30px}
+.cta-row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.btn{display:inline-flex;align-items:center;gap:10px;border:1px solid var(--line2);background:var(--panel2);padding:12px 18px;border-radius:14px;font-weight:600;font-size:15px;transition:transform .2s var(--ease),background .2s,border-color .2s,box-shadow .2s;text-decoration:none;white-space:nowrap}
+.btn:hover{transform:translateY(-1px);background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.22)}
+.btn:active{transform:translateY(0) scale(.98)}
+.btn.primary{border:0;color:#0a0a12;background:var(--grad);background-size:160% 100%;box-shadow:0 10px 40px -10px rgba(110,90,255,.7),inset 0 1px 0 rgba(255,255,255,.5);animation:sheen 6s linear infinite}
+.btn.primary:hover{box-shadow:0 14px 50px -10px rgba(54,226,255,.7),inset 0 1px 0 rgba(255,255,255,.5)}
+@keyframes sheen{0%{background-position:0% 0}50%{background-position:100% 0}100%{background-position:0% 0}}
+.btn.ghost{background:transparent}
+.btn.sm{padding:8px 12px;font-size:13.5px;border-radius:11px}
+.btn[disabled]{opacity:.4;pointer-events:none}
+.btn[hidden]{display:none}
+.trust{display:flex;gap:18px;flex-wrap:wrap;margin-top:28px;color:var(--muted);font-size:13.5px}
+.trust span{display:inline-flex;align-items:center;gap:8px}
+.trust svg{color:var(--c)}
+
+/* hero demo */
+.demo{position:relative;border-radius:26px;padding:12px;background:linear-gradient(160deg,rgba(255,255,255,.09),rgba(255,255,255,.02));border:1px solid var(--line2);box-shadow:0 40px 120px -30px rgba(80,60,255,.45),0 0 0 1px rgba(0,0,0,.4) inset}
+.demo-stage{position:relative;aspect-ratio:1/1;border-radius:18px;overflow:hidden;background:#111}
+.demo-stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.demo-stage .after{clip-path:inset(0 calc(100% - var(--split,50%)) 0 0)}
+.demo-stage .scan{position:absolute;top:0;bottom:0;left:var(--split,50%);width:2px;background:#fff;box-shadow:0 0 18px 4px rgba(54,226,255,.8);transform:translateX(-1px)}
+.demo-stage .scan::after{content:"";position:absolute;top:50%;left:50%;width:34px;height:34px;border-radius:50%;transform:translate(-50%,-50%);background:rgba(10,10,18,.6);backdrop-filter:blur(6px);border:1.5px solid #fff;box-shadow:0 0 0 6px rgba(255,255,255,.08)}
+.demo-tag{position:absolute;top:14px;font:600 11px/1 "JetBrains Mono",monospace;letter-spacing:.08em;padding:7px 9px;border-radius:8px;background:rgba(7,7,12,.6);backdrop-filter:blur(8px);border:1px solid var(--line2)}
+.demo-tag.l{left:14px;color:var(--ok)}.demo-tag.r{right:14px}
+.demo-zoom{position:absolute;right:22px;bottom:22px;width:34%;aspect-ratio:1;border-radius:14px;overflow:hidden;border:1px solid rgba(255,255,255,.3);box-shadow:0 20px 50px rgba(0,0,0,.6);background:#000}
+.demo-zoom canvas{width:100%;height:100%;display:block;image-rendering:pixelated}
+.demo-zoom span{position:absolute;left:8px;top:8px;font:600 10px/1 "JetBrains Mono",monospace;padding:5px 6px;border-radius:6px;background:rgba(0,0,0,.6)}
+.demo-meta{display:flex;justify-content:space-between;gap:10px;padding:12px 6px 2px;font-size:12.5px;color:var(--muted)}
+.demo-meta b{color:var(--text);font-weight:600}
+.float-chip{position:absolute;padding:10px 14px;border-radius:14px;background:rgba(14,14,22,.8);backdrop-filter:blur(12px);border:1px solid var(--line2);font-size:12.5px;box-shadow:0 20px 50px rgba(0,0,0,.5);animation:bob 6s ease-in-out infinite}
+.float-chip b{display:block;font-size:20px;letter-spacing:-.02em}
+.float-chip.a{left:-34px;top:16%}.float-chip.b{right:-26px;top:58%;animation-delay:-3s}
+@keyframes bob{50%{transform:translateY(-10px)}}
+
+/* ---------- workspace ---------- */
+section.work{padding:40px 0 30px;scroll-margin-top:70px}
+.panel{border-radius:26px;border:1px solid var(--line2);background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.015));backdrop-filter:blur(10px);box-shadow:0 30px 80px -40px rgba(0,0,0,.8)}
+.drop{position:relative;margin:14px;border-radius:20px;padding:56px 24px;text-align:center;cursor:pointer;transition:.3s var(--ease);isolation:isolate}
+.drop::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;background:conic-gradient(from var(--ang,0deg),var(--v),var(--c),var(--p),var(--v));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:.45;transition:opacity .3s;animation:spin 8s linear infinite;z-index:-1}
+.drop::after{content:"";position:absolute;inset:0;border-radius:inherit;background:radial-gradient(600px 220px at 50% 0%,rgba(139,108,255,.12),transparent 70%);z-index:-1}
+@property --ang{syntax:"<angle>";initial-value:0deg;inherits:false}
+@keyframes spin{to{--ang:360deg}}
+.drop:hover::before,.drop.over::before{opacity:1}
+.drop.over{transform:scale(1.008);background:rgba(139,108,255,.07)}
+.drop .icon{width:72px;height:72px;margin:0 auto 18px;border-radius:22px;display:grid;place-items:center;background:#12111b;border:1px solid var(--line2);box-shadow:0 0 50px rgba(139,108,255,.35)}
+.drop h2{margin:0 0 6px;font-size:26px;letter-spacing:-.03em;font-weight:600}
+.drop p{margin:0 0 22px;color:var(--muted)}
+.drop .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.drop .fmt{margin-top:18px;font-size:12.5px;color:var(--dim)}
+.kbd{font:600 11px/1 "JetBrains Mono",monospace;padding:3px 6px;border-radius:6px;border:1px solid var(--line2);background:var(--panel2);color:var(--muted)}
+.panel.has .drop{padding:18px 22px;display:flex;align-items:center;gap:16px;text-align:left}
+.panel.has .drop .icon{width:44px;height:44px;margin:0;border-radius:14px;flex:none}
+.panel.has .drop .icon svg{width:20px;height:20px}
+.panel.has .drop h2{font-size:17px;margin:0}
+.panel.has .drop p{margin:0;font-size:13.5px}
+.panel.has .drop .row{margin-left:auto}
+.panel.has .drop .fmt{display:none}
+
+/* settings */
+.settings{display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center;padding:4px 26px 18px;border-bottom:1px solid var(--line)}
+.field{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted)}
+.seg{display:inline-flex;padding:3px;border-radius:12px;background:rgba(0,0,0,.35);border:1px solid var(--line)}
+.seg button{border:0;background:transparent;padding:6px 11px;border-radius:9px;font-size:12.5px;font-weight:600;color:var(--muted);transition:.2s}
+.seg button.on{background:rgba(255,255,255,.1);color:var(--text);box-shadow:inset 0 0 0 1px var(--line2)}
+.range{display:flex;align-items:center;gap:8px}
+input[type=range]{accent-color:var(--v);width:110px}
+.switch{position:relative;width:38px;height:22px;border-radius:999px;background:rgba(255,255,255,.12);border:1px solid var(--line2);transition:.2s;flex:none}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.25s var(--ease)}
+.switch.on{background:var(--v);border-color:transparent}
+.switch.on::after{transform:translateX(16px)}
+.settings .spacer{flex:1}
+.reproc{display:none}
+.reproc.show{display:inline-flex}
+
+/* stats */
+.stats{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line)}
+.stat{padding:16px 22px;border-right:1px solid var(--line)}
+.stat:last-child{border-right:0}
+.stat small{display:block;font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.stat b{font:600 24px/1.2 "JetBrains Mono",monospace;letter-spacing:-.04em}
+.stat b.ok{color:var(--ok)}.stat b.warn{color:var(--warn)}.stat b.bad{color:var(--bad)}
+.progress{height:3px;background:transparent;position:relative;overflow:hidden}
+.progress i{position:absolute;inset:0 auto 0 0;width:0;background:var(--grad);box-shadow:0 0 14px var(--c);transition:width .3s var(--ease)}
+.panel:not(.has) .settings,.panel:not(.has) .stats,.panel:not(.has) .progress,.panel:not(.has) .toolbar{display:none}
+
+/* toolbar */
+.toolbar{display:flex;gap:10px;align-items:center;padding:14px 22px;flex-wrap:wrap}
+.filters{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);background:transparent;border-radius:999px;padding:6px 12px;font-size:12.5px;color:var(--muted);transition:.2s}
+.chip.on{color:var(--text);border-color:var(--line2);background:var(--panel2)}
+.chip em{font-style:normal;font-family:"JetBrains Mono",monospace;opacity:.7;margin-left:4px}
+.toolbar .spacer{flex:1}
+
+/* grid */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;padding:4px 22px 24px}
+.card{position:relative;border-radius:16px;overflow:hidden;background:#0f0f17;border:1px solid var(--line);transition:transform .25s var(--ease),border-color .25s,box-shadow .25s;animation:pop .45s var(--ease) both}
+@keyframes pop{from{opacity:0;transform:translateY(10px) scale(.97)}}
+.card:hover{transform:translateY(-3px);border-color:var(--line2);box-shadow:0 20px 40px -20px rgba(0,0,0,.8)}
+.thumb{position:relative;aspect-ratio:1/1;background:#0a0a10 repeating-conic-gradient(#121219 0 25%,#0d0d14 0 50%) 0 0/18px 18px;overflow:hidden;cursor:zoom-in}
+.thumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:100% 100%}
+.thumb .ring{position:absolute;aspect-ratio:1;border:1.5px solid var(--ok);border-radius:50%;box-shadow:0 0 0 3px rgba(62,240,166,.18),0 0 18px rgba(62,240,166,.6);pointer-events:none;opacity:0;translate:-50% -50%;scale:1.8;transition:opacity .5s var(--ease),scale .5s var(--ease)}
+.card.done .ring{opacity:1;scale:1}
+.card.done:hover .ring{opacity:.0}
+.thumb .shade{position:absolute;inset:0;display:grid;place-items:center;background:rgba(7,7,12,.55);backdrop-filter:blur(2px);transition:opacity .3s}
+.card.done .shade,.card.skipped .shade,.card.error .shade{opacity:0;pointer-events:none}
+.spinner{width:34px;height:34px;border-radius:50%;border:2.5px solid rgba(255,255,255,.15);border-top-color:var(--c);animation:rot .8s linear infinite}
+.card.queued .spinner{animation:none;border-top-color:rgba(255,255,255,.35)}
+@keyframes rot{to{transform:rotate(360deg)}}
+.thumb .sweep{position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(54,226,255,.25) 50%,transparent 70%);transform:translateX(-100%);pointer-events:none}
+.card.flash .sweep{animation:sweep .9s var(--ease)}
+@keyframes sweep{to{transform:translateX(100%)}}
+.peek{position:absolute;left:8px;bottom:8px;font:600 10.5px/1 "JetBrains Mono",monospace;padding:6px 8px;border-radius:7px;background:rgba(7,7,12,.7);backdrop-filter:blur(6px);border:1px solid var(--line2);color:var(--muted);opacity:0;transition:.2s;pointer-events:none}
+.card.done:hover .peek{opacity:1}
+.badge{position:absolute;top:8px;left:8px;font:600 10.5px/1 "JetBrains Mono",monospace;letter-spacing:.04em;padding:6px 8px;border-radius:7px;backdrop-filter:blur(8px);background:rgba(7,7,12,.7);border:1px solid var(--line2)}
+.badge.ok{color:var(--ok)}.badge.warn{color:var(--warn)}.badge.bad{color:var(--bad)}.badge.q{color:var(--muted)}
+.meta{padding:11px 12px 12px}
+.name{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--dim);margin-top:3px}
+.conf{height:3px;border-radius:3px;background:rgba(255,255,255,.08);margin-top:9px;overflow:hidden}
+.conf i{display:block;height:100%;background:var(--grad);width:0;transition:width .6s var(--ease)}
+.acts{display:flex;gap:6px;margin-top:10px}
+.ib{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;border-radius:9px;border:1px solid var(--line);background:var(--panel);font-size:12px;font-weight:600;color:var(--muted);transition:.2s}
+.ib:hover{color:var(--text);border-color:var(--line2);background:var(--panel2)}
+.ib.x{flex:0 0 32px}
+.ib[hidden]{display:none}
+.empty{padding:40px;text-align:center;color:var(--dim);grid-column:1/-1}
+
+/* dock */
+.dock{position:fixed;left:50%;bottom:18px;z-index:50;transform:translate(-50%,140%);display:flex;align-items:center;gap:14px;padding:10px 10px 10px 16px;border-radius:20px;background:rgba(16,16,26,.82);backdrop-filter:blur(18px) saturate(160%);border:1px solid var(--line2);box-shadow:0 30px 80px -10px rgba(0,0,0,.8),0 0 0 1px rgba(0,0,0,.5);transition:transform .5s var(--ease);max-width:calc(100vw - 24px)}
+.dock.show{transform:translate(-50%,0)}
+.ringp{position:relative;width:40px;height:40px;flex:none}
+.ringp svg{transform:rotate(-90deg)}
+.ringp span{position:absolute;inset:0;display:grid;place-items:center;font:600 10px/1 "JetBrains Mono",monospace}
+.dock .txt{font-size:13px;line-height:1.3;white-space:nowrap}
+.dock .txt small{display:block;color:var(--muted);font-size:12px}
+
+/* modal / compare */
+.modal{position:fixed;inset:0;z-index:80;display:none;background:rgba(4,4,8,.86);backdrop-filter:blur(14px)}
+.modal.open{display:flex;flex-direction:column;animation:fade .25s ease}
+@keyframes fade{from{opacity:0}}
+.mhead{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.mhead .t{min-width:0}
+.mhead .t b{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mhead .t small{color:var(--muted);font-size:12px}
+.mhead .sp{flex:1}
+.stage{position:relative;flex:1;overflow:hidden;touch-action:none;user-select:none;cursor:ew-resize}
+.stage .inner{position:absolute;transform-origin:0 0;will-change:transform}
+.stage img{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;image-rendering:auto}
+.stage.px img{image-rendering:pixelated}
+.stage .cl{clip-path:inset(0 0 0 var(--s,50%))}
+.handle{position:absolute;top:0;bottom:0;left:var(--s,50%);width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 20px rgba(54,226,255,.9);pointer-events:none}
+.handle::after{content:"⟷";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:rgba(10,10,18,.75);border:1.5px solid #fff;font-size:16px;backdrop-filter:blur(6px)}
+.lab{position:absolute;top:14px;font:600 11px/1 "JetBrains Mono",monospace;letter-spacing:.08em;padding:7px 9px;border-radius:8px;background:rgba(7,7,12,.7);border:1px solid var(--line2);pointer-events:none}
+.lab.l{left:14px}.lab.r{right:14px;color:var(--ok)}
+.mfoot{display:flex;gap:10px;align-items:center;justify-content:center;padding:12px;border-top:1px solid var(--line);flex-wrap:wrap}
+.mfoot .hint{color:var(--dim);font-size:12px}
+
+/* toast */
+.toasts{position:fixed;top:78px;right:18px;z-index:90;display:flex;flex-direction:column;gap:8px}
+.toast{padding:11px 14px;border-radius:13px;background:rgba(18,18,28,.92);border:1px solid var(--line2);font-size:13.5px;box-shadow:0 20px 40px rgba(0,0,0,.5);animation:tin .35s var(--ease)}
+@keyframes tin{from{opacity:0;transform:translateX(20px)}}
+
+/* ---------- content sections ---------- */
+section.sec{padding:90px 0 20px;scroll-margin-top:60px}
+.kicker{font:600 12px/1 "JetBrains Mono",monospace;letter-spacing:.14em;text-transform:uppercase;color:var(--c)}
+h3.big{font-size:clamp(30px,4vw,48px);letter-spacing:-.04em;line-height:1.05;margin:14px 0 14px;font-weight:600}
+h3.big .serif{font-style:italic}
+.secl{color:var(--muted);max-width:620px;font-size:16.5px;margin:0 0 40px}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.step{padding:26px;border-radius:22px;border:1px solid var(--line);background:var(--panel);position:relative;overflow:hidden}
+.step .n{font:600 12px/1 "JetBrains Mono",monospace;color:var(--dim)}
+.step h4{font-size:19px;letter-spacing:-.02em;margin:16px 0 8px}
+.step p{margin:0;color:var(--muted);font-size:14.5px}
+.step .glyph{position:absolute;right:-20px;top:-20px;width:120px;height:120px;opacity:.12}
+.math{margin-top:16px;display:grid;grid-template-columns:1.1fr .9fr;gap:16px}
+.formula{padding:30px;border-radius:22px;border:1px solid var(--line2);background:linear-gradient(140deg,rgba(139,108,255,.12),rgba(54,226,255,.05));}
+.formula code{display:block;font:500 clamp(15px,1.8vw,20px)/1.9 "JetBrains Mono",monospace;color:#e9e6ff}
+.formula code .k{color:var(--c)}.formula code .a{color:var(--p)}
+.formula p{color:var(--muted);margin:14px 0 0;font-size:14.5px}
+.specs{padding:24px;border-radius:22px;border:1px solid var(--line);background:var(--panel);display:grid;gap:12px;align-content:start}
+.spec{display:flex;justify-content:space-between;gap:12px;padding-bottom:12px;border-bottom:1px dashed var(--line);font-size:14px}
+.spec:last-child{border:0;padding:0}
+.spec span{color:var(--muted)}
+.spec b{font-family:"JetBrains Mono",monospace;font-weight:600;font-size:13px;text-align:right}
+.faq{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+details{border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:0 18px;transition:background .2s}
+details[open]{background:var(--panel2)}
+summary{cursor:pointer;list-style:none;padding:17px 0;font-weight:600;display:flex;justify-content:space-between;gap:12px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";color:var(--muted);font-size:20px;line-height:1;transition:.2s}
+details[open] summary::after{transform:rotate(45deg)}
+details p{margin:0 0 18px;color:var(--muted);font-size:14.5px}
+footer{padding:70px 0 120px;color:var(--dim);font-size:13px}
+footer .wrap{display:flex;justify-content:space-between;gap:30px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:30px}
+footer a{color:var(--muted)}
+
+/* ---------- responsive ---------- */
+@media (max-width:980px){
+  .hero .wrap{grid-template-columns:1fr;gap:40px}
+  .float-chip.a{left:-6px}.float-chip.b{right:-6px}
+  .steps,.math,.faq{grid-template-columns:1fr}
+  .stats{grid-template-columns:repeat(3,1fr)}
+  .stat:nth-child(n+4){display:none}
+}
+@media (max-width:640px){
+  .wrap{padding:0 16px}
+  nav.top .links a{display:none}
+  .hero{padding:40px 0 20px}
+  .lede{font-size:16px}
+  .drop{padding:40px 16px;margin:10px}
+  .panel.has .drop{flex-wrap:wrap}
+  .panel.has .drop .row{margin-left:0;width:100%}
+  .settings{padding:4px 16px 16px;gap:12px}
+  .toolbar,.grid{padding-left:14px;padding-right:14px}
+  .grid{grid-template-columns:repeat(2,1fr);gap:10px}
+  .acts .ib span{display:none}
+  .stat{padding:12px 14px}.stat b{font-size:19px}
+  .float-chip{display:none}
+  .dock{gap:10px;padding:8px 8px 8px 12px}
+  .dock .txt small{display:none}
+  .toasts{left:16px;right:16px}
+  .mhead{flex-wrap:wrap;gap:8px;padding:10px 12px}
+  .mhead .t{order:-1;flex:1 1 100%}
+  .mhead .sp{display:none}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ---------- video page ---------- */
+.tabs{display:inline-flex;padding:4px;border-radius:14px;background:rgba(0,0,0,.35);border:1px solid var(--line2);margin-bottom:22px}
+.tabs a{padding:8px 18px;border-radius:10px;text-decoration:none;color:var(--muted);font-weight:600;font-size:14px}
+.tabs a.on{background:var(--grad);color:#0a0a12}
+.hero.v .wrap{grid-template-columns:1fr;max-width:900px;text-align:center}
+.hero.v .lede{margin:0 auto 26px}.hero.v .trust{justify-content:center}
+.warnbox{margin:0 auto 18px;max-width:900px;padding:14px 18px;border-radius:14px;border:1px solid rgba(255,198,92,.4);background:rgba(255,198,92,.08);color:var(--warn);font-size:14px}
+#list{display:flex;flex-direction:column;gap:10px;padding:4px 18px 20px}
+.vcard{display:grid;grid-template-columns:168px 1fr auto;gap:16px;align-items:center;padding:10px;border-radius:16px;border:1px solid var(--line);background:var(--panel)}
+.vthumb{position:relative;width:168px;aspect-ratio:16/10;border-radius:11px;overflow:hidden;background:#0d0c15;border:1px solid var(--line);display:grid;place-items:center}
+.vthumb .ph{color:var(--dim);font-size:22px}
+.vthumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;image-rendering:auto}
+.vthumb img.bf{opacity:0;transition:opacity .15s}.vthumb:hover img.bf{opacity:1}
+.vthumb .tag{position:absolute;left:6px;bottom:6px;font:600 10px/1 "JetBrains Mono",monospace;padding:4px 6px;border-radius:6px;background:rgba(0,0,0,.6);color:#ddd}
+.vbody{min-width:0}
+.vtop{display:flex;gap:10px;align-items:center}
+.vname{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.vstate{flex:none;font:600 11px/1 "JetBrains Mono",monospace;padding:5px 8px;border-radius:999px;border:1px solid var(--line2);color:var(--muted)}
+.vstate.run{color:var(--c);border-color:rgba(54,226,255,.4)}.vstate.ok{color:var(--ok);border-color:rgba(62,240,166,.4)}
+.vstate.warn{color:var(--warn);border-color:rgba(255,198,92,.4)}.vstate.bad{color:var(--bad);border-color:rgba(255,107,127,.4)}
+.vmeta{font-size:12px;color:var(--dim);margin:4px 0 8px}
+.vbar{height:5px;border-radius:9px;background:rgba(255,255,255,.07);overflow:hidden;margin-bottom:7px}.vbar.hide{display:none}
+.vbar i{display:block;height:100%;width:0;background:var(--grad);transition:width .2s}
+.vmsg{font-size:13px;color:var(--muted)}
+.vact{display:flex;gap:8px}
+#player{position:fixed;inset:0;z-index:90;background:rgba(5,5,10,.82);backdrop-filter:blur(8px);display:grid;place-items:center;padding:24px}
+#player[hidden]{display:none}
+#player .pbox{max-width:min(1100px,96vw);width:100%;border-radius:20px;border:1px solid var(--line2);background:#0b0b12;padding:12px}
+#player video{width:100%;max-height:78vh;border-radius:12px;background:#000;display:block}
+#player .phead{display:flex;justify-content:space-between;align-items:center;padding:4px 6px 10px;font-weight:600}
+#toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,30px);opacity:0;transition:.25s;z-index:95;padding:10px 16px;border-radius:12px;background:#15141f;border:1px solid var(--line2);font-size:14px}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+@media (max-width:760px){.vcard{grid-template-columns:96px 1fr}.vthumb{width:96px}.vact{grid-column:1/-1;justify-content:flex-end}}
+</style>
+<script src="vendor/mp4box.all.min.js" defer></script>
+<script type="module" src="video-app.js"></script>
+</head>
+<body>
+<div class="aurora"><i></i><i></i><i></i></div>
+<div class="gridlines"></div>
+<div class="grain"></div>
+
+<nav class="top">
+  <div class="wrap">
+    <a class="brand" href="/">
+      <span class="mark"><svg width="18" height="18" viewBox="0 0 64 64"><defs><linearGradient id="bg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b6cff"/><stop offset="1" stop-color="#36e2ff"/></linearGradient></defs><path d="M32 6C34 22 42 30 58 32 42 34 34 42 32 58 30 42 22 34 6 32 22 30 30 22 32 6Z" fill="url(#bg1)"/><path d="M12 52 52 12" stroke="#111018" stroke-width="9" stroke-linecap="round"/><path d="M12 52 52 12" stroke="#fff" stroke-width="4" stroke-linecap="round"/></svg></span>
+      Sparkless
+    </a>
+    <div class="links">
+      <a href="/">Images</a>
+      <a href="#how">How it works</a>
+      <a href="#faq">FAQ</a>
+      <span class="pill"><span class="dot"></span>Runs on your device</span>
+    </div>
+  </div>
+</nav>
+
+<header class="hero v">
+  <div class="wrap">
+    <div>
+      <div class="tabs"><a href="/">Images</a><a href="/video.html" class="on">Video</a></div><br>
+      <span class="eyebrow"><b>BULK</b> Veo 3 · Gemini · Google Flow</span>
+      <h1>Clean every clip.<br><span class="serif">All at once.</span></h1>
+      <p class="lede">Drop a batch of Veo or Gemini videos. The Veo text mark or the Gemini sparkle is found, measured and un-blended on every frame — audio and resolution kept, nothing uploaded.</p>
+      <div class="trust">
+        <span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Zero uploads</span>
+        <span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h10"/></svg>Unlimited batch</span>
+        <span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>Audio kept</span>
+        <span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12l5 5L20 7"/></svg>Same file names</span>
+      </div>
+    </div>
+  </div>
+</header>
+
+<section class="work" id="app">
+  <div class="wrap">
+    <div class="warnbox" id="unsupported" hidden>This browser can't encode video. Open this page in <b>Chrome or Edge on a computer</b>.</div>
+    <div class="panel" id="panel">
+      <div class="drop" id="drop" tabindex="0" role="button" aria-label="Add videos">
+        <div class="icon"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="url(#vg)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><defs><linearGradient id="vg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b6cff"/><stop offset="1" stop-color="#36e2ff"/></linearGradient></defs><rect x="2" y="5" width="15" height="14" rx="3"/><path d="m17 10 5-3v10l-5-3"/></svg></div>
+        <div>
+          <h2>Drop videos or a whole folder</h2>
+          <p>Veo / Gemini / Flow downloads — processed one after another on this device.</p>
+        </div>
+        <div class="row">
+          <button class="btn primary sm" id="pickFiles">Choose videos</button>
+          <button class="btn sm" id="pickFolder">Choose folder</button>
+        </div>
+        <div class="fmt">MP4 · MOV — any amount · best in Chrome / Edge</div>
+        <input type="file" id="fileIn" accept="video/mp4,video/quicktime,.mp4,.mov,.m4v" multiple hidden>
+        <input type="file" id="dirIn" webkitdirectory multiple hidden>
+      </div>
+
+      <div class="settings">
+        <label class="field" style="cursor:pointer"><span class="switch" id="autoDl" role="switch" aria-checked="false" tabindex="0"></span>Auto-download each video when done</label>
+        <span class="field">Output: <b style="color:var(--text)">MP4 (H.264) · original audio · same name</b></span>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><small>Videos</small><b id="sTotal">0</b></div>
+        <div class="stat"><small>Cleaned</small><b class="ok" id="sDone">0</b></div>
+        <div class="stat"><small>No mark found</small><b class="warn" id="sSkip">0</b></div>
+        <div class="stat"><small>Failed</small><b id="sErr">0</b></div>
+        <div class="stat"><small>Speed</small><b id="sSpeed">—</b></div>
+      </div>
+      <div class="progress"><i id="prog"></i></div>
+
+      <div class="toolbar">
+        <span class="spacer"></span>
+        <button class="btn sm ghost" id="clearAll">Clear all</button>
+        <button class="btn sm primary" id="zipBtn" disabled>Download all</button>
+      </div>
+      <div id="list"></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="how">
+  <div class="wrap">
+    <div class="kicker">How it works</div>
+    <h3 class="big">Measured from your clip. <span class="serif">Undone frame by frame.</span></h3>
+    <p class="secl">Veo and Gemini put a fixed, semi-transparent white mark in the corner. The scene moves underneath it, the mark doesn't — so its exact strength can be measured from the video itself and the blend run backwards.</p>
+    <div class="steps">
+      <div class="step"><span class="n">01 — SAMPLE</span><h4>Find the mark</h4><p>24 frames from across the clip are compared. Edges that never move and brightness that never drops reveal the Veo text or the sparkle, wherever it sits in the corner.</p></div>
+      <div class="step"><span class="n">02 — MEASURE</span><h4>Fit its opacity</h4><p>For every pixel of the mark, the opacity is fitted by least squares across all sampled frames — so it matches this file's resolution and compression, not a guess.</p></div>
+      <div class="step"><span class="n">03 — RESTORE</span><h4>Un-blend &amp; re-encode</h4><p>Each frame is solved back only inside the mark, compression ringing is smoothed, and the frames are encoded to H.264 with the original audio copied across.</p></div>
+    </div>
+    <div class="math">
+      <div class="formula">
+        <code><span class="k">watermarked</span> = <span class="a">α</span>·255 + (1 − <span class="a">α</span>)·original</code>
+        <code><span class="k">original</span> = (watermarked − <span class="a">α</span>·255) / (1 − <span class="a">α</span>)</code>
+        <p>Solved on brightness at full resolution and on colour at the codec's half resolution. Pixels outside the mark are only re-encoded, never edited.</p>
+      </div>
+      <div class="specs">
+        <div class="spec"><span>Marks</span><b>Veo text · Gemini sparkle</b></div>
+        <div class="spec"><span>Sizes</span><b>720p · 1080p · 4K · 9:16</b></div>
+        <div class="spec"><span>Formats in</span><b>MP4 MOV (H.264 / HEVC*)</b></div>
+        <div class="spec"><span>Format out</span><b>MP4 H.264 + original AAC</b></div>
+        <div class="spec"><span>Engine</span><b>WebCodecs, GPU encode</b></div>
+        <div class="spec"><span>Network use</span><b style="color:var(--ok)">none after load</b></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="faq">
+  <div class="wrap">
+    <div class="kicker">FAQ</div>
+    <h3 class="big">Questions, <span class="serif">answered.</span></h3>
+    <div class="faq" style="margin-top:30px">
+      <details><summary>Are my videos uploaded anywhere?</summary><p>No. Reading, decoding, cleaning, encoding and ZIP packing all happen inside this tab.</p></details>
+      <details><summary>How many videos can I add?</summary><p>As many as you like. They are cleaned one after another so your GPU encoder isn't overloaded; each one takes roughly as long as the clip.</p></details>
+      <details><summary>Why "No mark found"?</summary><p>The clip has no Veo or Gemini mark, or it was cropped, re-uploaded or screen-recorded. Very static shots (almost no movement) are also harder to measure. Those files are left untouched.</p></details>
+      <details><summary>Will quality drop?</summary><p>The video track has to be encoded again, so expect one normal generation of codec loss. Bitrate is set above the source's to keep it minimal. Resolution, frame rate and audio stay the same.</p></details>
+      <details><summary>Why Chrome or Edge?</summary><p>They expose WebCodecs with an H.264 encoder. Firefox and Safari support is patchy, so a desktop Chromium browser gives the reliable result. *HEVC input depends on your device's decoder.</p></details>
+      <details><summary>Does this remove SynthID?</summary><p>No. Only the visible mark is removed. Google's invisible SynthID watermark is not touched.</p></details>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <div class="brand" style="margin-bottom:10px">Sparkless</div>
+      For content you created or have rights to. Not affiliated with Google.<br>
+      MP4 handling by <a href="https://github.com/gpac/mp4box.js" target="_blank" rel="noopener">mp4box.js</a> (BSD) and <a href="https://github.com/Vanilagy/mp4-muxer" target="_blank" rel="noopener">mp4-muxer</a> (MIT) — <a href="LICENSES.txt" target="_blank">licenses</a>.
+    </div>
+    <div class="mono" style="align-self:end">video v1.0 · on-device</div>
+  </div>
+</footer>
+
+<div id="player" hidden><div class="pbox"><div class="phead"><span class="pname"></span><button class="btn sm ghost pclose">Close ✕</button></div><video controls playsinline></video></div></div>
+<div id="toast"></div>
+</body>
+</html>

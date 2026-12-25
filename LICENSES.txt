@@ -27,3 +27,12 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+----------------------------------------------------------------------
+vendor/mp4box.all.min.js — mp4box.js (https://github.com/gpac/mp4box.js)
+Copyright (c) 2012. Telecom ParisTech/TSI/MM/GPAC Cyril Concolato. All rights reserved.
+Licensed under the BSD 3-Clause License.
+
+----------------------------------------------------------------------
+vendor/mp4-muxer.mjs — mp4-muxer (https://github.com/Vanilagy/mp4-muxer)
+Copyright (c) 2023 Vanilagy. Licensed under the MIT License.
