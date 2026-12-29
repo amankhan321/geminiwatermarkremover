@@ -2,7 +2,7 @@
 // demux (mp4box) → decode (WebCodecs) → find + unblend mark (video-core) →
 // encode H.264 (WebCodecs) → mux MP4 with the original audio (mp4-muxer).
 // Everything stays in this tab.
-import { analyze, cleanPatch, frameGain, ready, trackFrame, SEARCH } from './video-core.js';
+import { analyze, cleanPatch, frameGain, ready, trackFrame, SEARCH } from './video-core.js?v=20261229c';
 import { Muxer, ArrayBufferTarget } from './vendor/mp4-muxer.mjs';
 
 const $ = (s) => document.querySelector(s);

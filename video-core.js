@@ -9,7 +9,7 @@
 // pixels around it, and fit `a` per pixel by least squares across samples.
 // Pure functions on RGBA buffers: browser main thread, worker or Node.
 
-import { ready as engineReady, alphaFor } from './engine.js';
+import { ready as engineReady, alphaFor } from './engine.js?v=20261229c';
 export const ready = engineReady;
 
 // Part of the frame that is searched (bottom-right corner, as fractions).
