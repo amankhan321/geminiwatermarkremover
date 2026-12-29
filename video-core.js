@@ -185,7 +185,7 @@ function knownSparkle(samples, rw, rh, frame) {
   }
   for (let i = 0; i < alpha.length; i++) alpha[i] = Math.min(MAX_A, best.ref[i] * g);
   return {
-    found: true, kind: 'sparkle', box: { x: bx, y: by, w: bw, h: bh },
+    found: true, kind: 'sparkle', box: { x: bx, y: by, w: bw, h: bh }, ref: best.ref,
     alpha, alphaC: globalThis.__chromaBlur ? boxBlur(alpha, bw, bh, 1) : alpha.slice(), mask: best.dm, score: best.ncc, meanAlpha: g,
   };
 }
@@ -347,4 +347,128 @@ export function frameGain(patch, w, h, alpha, mask, buf) {
     n += t * (lum[i * 4] - O); d += t * t;
   }
   return { gain: d > 0 ? Math.max(0, Math.min(1.25, n / d)) : 1, buf: { lum, fill, hard } };
+}
+
+// ---------- per-clip tuning ----------
+// A left-over mark is a pattern that stays put while the scene moves. After
+// cleaning the sampled frames with candidate settings, the mean *signed*
+// gradient across samples measures exactly that leftover. Pick the settings
+// (strength, edge softness, sub-pixel shift, colour strength) that minimise it.
+function gauss(src, w, h, sigma) {
+  if (sigma <= 0) return src.slice();
+  const r = Math.ceil(sigma * 2.5), k = [];
+  let ks = 0; for (let i = -r; i <= r; i++) { const v = Math.exp(-(i * i) / (2 * sigma * sigma)); k.push(v); ks += v; }
+  const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0; for (let i = -r; i <= r; i++) { const xx = Math.min(w - 1, Math.max(0, x + i)); s += src[y * w + xx] * k[i + r]; } tmp[y * w + x] = s / ks; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0; for (let i = -r; i <= r; i++) { const yy = Math.min(h - 1, Math.max(0, y + i)); s += tmp[yy * w + x] * k[i + r]; } out[y * w + x] = s / ks; }
+  return out;
+}
+function shift(src, w, h, dx, dy) {
+  if (!dx && !dy) return src.slice();
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const sx = x - dx, sy = y - dy, x0 = Math.floor(sx), y0 = Math.floor(sy), fx = sx - x0, fy = sy - y0;
+    const at = (X, Y) => (X < 0 || Y < 0 || X >= w || Y >= h ? 0 : src[Y * w + X]);
+    out[y * w + x] = (at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx) * (1 - fy) + (at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx) * fy;
+  }
+  return out;
+}
+
+// planes: per sample, Float32 Y, Cb, Cr of the box
+function toPlanes(samples, rw, bx, by, bw, bh) {
+  return samples.map((s) => {
+    const Y = new Float32Array(bw * bh), Cb = new Float32Array(bw * bh), Cr = new Float32Array(bw * bh);
+    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+      const j = ((by + y) * rw + bx + x) * 4, i = y * bw + x, R = s[j], G = s[j + 1], B = s[j + 2];
+      Y[i] = 0.299 * R + 0.587 * G + 0.114 * B;
+      Cb[i] = -0.168736 * R - 0.331264 * G + 0.5 * B;
+      Cr[i] = 0.5 * R - 0.418688 * G - 0.081312 * B;
+    }
+    return { Y, Cb, Cr };
+  });
+}
+// leftover energy for a candidate alpha on one plane (luma: toward 255, chroma: toward 0)
+function leftover(planes, key, a, w, h, region, luma) {
+  const gx = new Float64Array(w * h), gy = new Float64Array(w * h), v = new Float32Array(w * h);
+  for (const p of planes) {
+    const src = p[key];
+    for (let i = 0; i < w * h; i++) { const ai = Math.min(MAX_A, a[i]); v[i] = luma ? (src[i] - ai * 255) / (1 - ai) : src[i] / (1 - ai); }
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x; if (!region[i]) continue;
+      gx[i] += v[i + 1] - v[i - 1]; gy[i] += v[i + w] - v[i - w];
+    }
+  }
+  let e = 0; const n2 = planes.length * planes.length;
+  for (let i = 0; i < w * h; i++) if (region[i]) e += (gx[i] * gx[i] + gy[i] * gy[i]) / n2;
+  return e;
+}
+
+/**
+ * Refine det.alpha / det.alphaC in place for this clip.
+ * Works on the time-average of the samples: the unblend is linear in the pixel,
+ * so mean(clean) = (mean(W) - 255a) / (1 - a). After a high-pass, whatever still
+ * correlates with the mark's own shape is leftover mark; the scene isn't shaped
+ * like a sparkle. Strength, edge softness and sub-pixel position are set so that
+ * the leftover's correlation with the shape, its edge and its x/y slopes is zero.
+ */
+export function tune(det, samples, rw) {
+  const { x, y, w, h } = det.box, P = w * h;
+  // leave out frames where the mark is dimmed (fades from/to black)
+  const patch = new Uint8ClampedArray(P * 4); let buf; const gains = [];
+  for (const smp of samples) {
+    for (let yy = 0; yy < h; yy++) patch.set(smp.subarray(((y + yy) * rw + x) * 4, ((y + yy) * rw + x + w) * 4), yy * w * 4);
+    const fg = frameGain(patch, w, h, det.alpha, det.mask, buf); buf = fg.buf; gains.push(fg.gain);
+  }
+  const med = [...gains].sort((a, b) => a - b)[gains.length >> 1];
+  let use = samples.filter((_, i) => gains[i] > med * 0.75 && gains[i] < med * 1.35);
+  if (use.length < 6) use = samples;
+  const planes = toPlanes(use, rw, x, y, w, h);
+  const mean = (k) => { const m = new Float32Array(P); for (const p of planes) for (let i = 0; i < P; i++) m[i] += p[k][i] / planes.length; return m; };
+  const mY = mean('Y'), mCb = mean('Cb'), mCr = mean('Cr');
+  const ref = det.ref || det.alpha; // shape at strength 1
+  const region = dilate(det.mask, w, h, 3);
+  const hp = (f) => { const b = gauss(f, w, h, 2.2); const o = new Float32Array(P); for (let i = 0; i < P; i++) o[i] = f[i] - b[i]; return o; };
+  const dot = (a, b) => { let s = 0, n = 0; for (let i = 0; i < P; i++) if (region[i]) { s += a[i] * b[i]; n += b[i] * b[i]; } return n > 0 ? s / Math.sqrt(n) : 0; };
+  const shapeOf = (sig, dx, dy) => shift(gauss(ref, w, h, sig), w, h, dx, dy);
+  const cleanMean = (m, a, luma) => { const o = new Float32Array(P); for (let i = 0; i < P; i++) { const ai = Math.min(MAX_A, a[i]); o[i] = luma ? (m[i] - ai * 255) / (1 - ai) : m[i] / (1 - ai); } return o; };
+  const scaled = (T, g) => { const a = new Float32Array(P); for (let i = 0; i < P; i++) a[i] = Math.min(MAX_A, T[i] * g); return a; };
+  // solve strength for a shape: leftover · shape = 0 (positive = mark still there)
+  const solveG = (T) => {
+    const B = hp(T); let lo = 0.2, hi = 1.6;
+    const f = (g) => dot(hp(cleanMean(mY, scaled(T, g), true)), B);
+    if (f(lo) < 0) return lo; if (f(hi) > 0) return hi;
+    for (let k = 0; k < 22; k++) { const mid = (lo + hi) / 2; if (f(mid) > 0) lo = mid; else hi = mid; }
+    return (lo + hi) / 2;
+  };
+  const edgeRes = (T, g) => { const R = hp(cleanMean(mY, scaled(T, g), true)), Tb = gauss(T, w, h, 1); const E = hp(T.map((v, i) => v - Tb[i])); return Math.abs(dot(R, E)); };
+  // edge softness
+  let best = null;
+  for (const sig of [0, 0.35, 0.6, 0.9, 1.3]) {
+    const T = shapeOf(sig, 0, 0), g = solveG(T), e = edgeRes(T, g);
+    if (!best || e < best.e) best = { sig, dx: 0, dy: 0, g, e };
+  }
+  // sub-pixel position (x then y): zero correlation with the shape's slope
+  const slopeRes = (T, g, axis) => {
+    const R = hp(cleanMean(mY, scaled(T, g), true)), D = new Float32Array(P);
+    for (let yy = 1; yy < h - 1; yy++) for (let xx = 1; xx < w - 1; xx++) { const i = yy * w + xx; D[i] = axis ? T[i + w] - T[i - w] : T[i + 1] - T[i - 1]; }
+    return Math.abs(dot(R, hp(D)));
+  };
+  for (const axis of [0, 1]) {
+    let bs = null;
+    for (const d of [-0.5, -0.25, 0, 0.25, 0.5]) {
+      const dx = axis ? best.dx : d, dy = axis ? d : best.dy;
+      const T = shapeOf(best.sig, dx, dy), g = solveG(T), e = slopeRes(T, g, axis);
+      if (!bs || e < bs.e) bs = { dx, dy, g, e };
+    }
+    best = { ...best, ...bs };
+  }
+  const T = shapeOf(best.sig, best.dx, best.dy), aY = scaled(T, best.g);
+  // colour: same mark pulls chroma toward neutral; the codec's half-size chroma softens it
+  // (fixed: searching it on real clips over-fitted to scene colour)
+  const bc = { gc: 1, sc: 0.9 };
+  const aC = gauss(aY, w, h, bc.sc).map((v) => Math.min(MAX_A, v * bc.gc));
+  const mask = new Uint8Array(P); for (let i = 0; i < P; i++) mask[i] = det.mask[i] || aY[i] > 0.004 || aC[i] > 0.004 ? 1 : 0;
+  det.alpha = aY; det.alphaC = aC; det.mask = mask;
+  det.tuned = { g: +best.g.toFixed(3), sig: best.sig, dx: best.dx, dy: best.dy, gc: bc.gc, sc: bc.sc };
+  return det;
 }
