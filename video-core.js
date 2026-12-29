@@ -214,7 +214,7 @@ function knownSparkle(samples, rw, rh, frame) {
   for (let i = 0; i < alpha.length; i++) alpha[i] = Math.min(MAX_A, soft[i] * g);
   return {
     found: true, kind: 'sparkle', box: { x: bx, y: by, w: bw, h: bh }, ref: best.ref,
-    alpha, alphaC: gauss(alpha, bw, bh, 0.9).map((v) => v * CHROMA), mask: best.dm, score: best.ncc, meanAlpha: g, size: best.size, sub: best.sub,
+    alpha, alphaC: gauss(alpha, bw, bh, 0.9).map((v) => v * CHROMA), mask: best.dm, score: best.ncc, meanAlpha: g, size: best.size, sub: best.sub, shape: soft,
   };
 }
 
@@ -534,4 +534,43 @@ function healEdges(patch, w, h, alpha) {
     fillChannel(patch, w, h, band, ch, fill, 24);
     for (let i = 0; i < w * h; i++) if (band[i]) patch[i * 4 + ch] = patch[i * 4 + ch] * (1 - wt[i]) + fill[i] * wt[i];
   }
+}
+
+/**
+ * Per-frame tracking for clips whose mark wobbles (AI-upscaled exports re-draw it
+ * every frame). Finds the shift (±1.5 px, half-pixel steps) and strength that
+ * best explain this frame's lift, smoothed over time. Returns { alpha, alphaC, mask }.
+ */
+export function trackFrame(patch, w, h, det, state) {
+  const P = w * h, shape = det.shape;
+  if (!state.shifts) {
+    state.shifts = [];
+    for (let dy = -1.5; dy <= 1.5; dy += 0.5) for (let dx = -1.5; dx <= 1.5; dx += 0.5) state.shifts.push({ dx, dy, T: shift(shape, w, h, dx, dy) });
+    state.hard = dilate(det.mask, w, h, 2);
+    state.lum = new Uint8ClampedArray(P * 4); state.fill = new Float32Array(P);
+    state.sx = 0; state.sy = 0; state.g = det.meanAlpha; state.n = 0;
+  }
+  const { lum, fill, hard } = state;
+  lum.set(patch); toLuma(lum, P);
+  fillChannel(lum, w, h, hard, 0, fill, Math.max(30, Math.min(100, Math.max(w, h))));
+  let best = null;
+  for (const s of state.shifts) {
+    let n = 0, d = 0;
+    for (let i = 0; i < P; i++) { const t = s.T[i]; if (t < 0.02) continue; const q = t * (255 - fill[i]); n += q * (lum[i * 4] - fill[i]); d += q * q; }
+    const g = d > 0 ? n / d : 0;
+    let r = 0;
+    for (let i = 0; i < P; i++) { if (!hard[i]) continue; const e = lum[i * 4] - fill[i] - g * s.T[i] * (255 - fill[i]); r += e * e; }
+    if (!best || r < best.r) best = { s, g, r };
+  }
+  // smooth: position and strength move a little between frames, not jump
+  const k = state.n++ ? 0.5 : 1;
+  state.sx += (best.s.dx - state.sx) * k; state.sy += (best.s.dy - state.sy) * k;
+  const gClamp = Math.max(det.meanAlpha * 0.6, Math.min(det.meanAlpha * 1.25, best.g));
+  state.g += (gClamp - state.g) * k;
+  const T = shift(shape, w, h, state.sx, state.sy);
+  const alpha = new Float32Array(P);
+  for (let i = 0; i < P; i++) alpha[i] = Math.min(MAX_A, T[i] * state.g);
+  const alphaC = gauss(alpha, w, h, 0.9).map((v) => v * CHROMA);
+  const mask = new Uint8Array(P); for (let i = 0; i < P; i++) mask[i] = hard[i] || alpha[i] > 0.004 ? 1 : 0;
+  return { alpha, alphaC, mask };
 }
