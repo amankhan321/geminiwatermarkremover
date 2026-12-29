@@ -154,7 +154,7 @@ function knownSparkle(samples, rw, rh, frame) {
     }
     const cov = sab - (sa * sb) / n, va = saa - (sa * sa) / n, vb = sbb - (sb * sb) / n;
     const ncc = va > 0 && vb > 0 ? cov / Math.sqrt(va * vb) : 0;
-    const r = { ncc, gain: gd > 0 ? gn / gd : 0, bx, by, bw, bh, ref, dm, variant, ax, ay };
+    const r = { ncc, gain: gd > 0 ? gn / gd : 0, bx, by, bw, bh, ref, dm, variant, ax, ay, num, den };
     if (!best || ncc > best.ncc) best = r;
     return r;
   };
@@ -169,6 +169,20 @@ function knownSparkle(samples, rw, rh, frame) {
     for (let dy = -2; dy <= 2; dy += 1) for (let dx = -2; dx <= 2; dx += 1) if (Math.abs(dx) + Math.abs(dy) <= 2) tryAt(c.variant, c.ax + dx, c.ay + dy);
   }
   if (!best || best.ncc < 0.55 || best.gain < 0.25) return null;
+  // sub-pixel: slide the known shape by quarter pixels against the measured map
+  {
+    const b = best, meas = new Float32Array(b.bw * b.bh), wts = new Float32Array(b.bw * b.bh);
+    for (let i = 0; i < meas.length; i++) if (b.dm[i] && b.den[i] > 0) { meas[i] = b.num[i] / b.den[i]; wts[i] = 1; }
+    const nccOf = (r) => { let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0, n = 0;
+      for (let i = 0; i < r.length; i++) if (wts[i]) { const a = meas[i], c = r[i]; sa += a; sb += c; saa += a * a; sbb += c * c; sab += a * c; n++; }
+      const cov = sab - (sa * sb) / n, va = saa - (sa * sa) / n, vb = sbb - (sb * sb) / n; return va > 0 && vb > 0 ? cov / Math.sqrt(va * vb) : 0; };
+    let bs = { dx: 0, dy: 0, ncc: nccOf(b.ref) };
+    for (const dy of [-0.5, -0.25, 0, 0.25, 0.5]) for (const dx of [-0.5, -0.25, 0, 0.25, 0.5]) {
+      if (!dx && !dy) continue;
+      const v = nccOf(shift(b.ref, b.bw, b.bh, dx, dy)); if (v > bs.ncc + 1e-4) bs = { dx, dy, ncc: v };
+    }
+    if (bs.dx || bs.dy) { b.ref = shift(b.ref, b.bw, b.bh, bs.dx, bs.dy); b.sub = [bs.dx, bs.dy]; }
+  }
   // The least-squares gain is biased by how well the surroundings predict what is
   // under the mark (static or textured shots). Re-check it frame by frame on the
   // samples and take the median correction, twice.
