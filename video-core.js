@@ -16,6 +16,9 @@ export const ready = engineReady;
 export const SEARCH = { x0: 0.5, y0: 0.55 };
 
 const MAX_A = 0.9;      // above this the solve is mostly noise → use fill
+// Codec quantisation already flattened the colour under the mark; undoing the full
+// blend on chroma over-saturates it (orange/green ghosts), so colour gets 70%.
+const CHROMA = 0.7;
 const FILL_FROM = 0.7;  // start mixing the fill in from here
 
 // ---------- small image helpers ----------
@@ -156,7 +159,8 @@ function knownSparkle(samples, rw, rh, frame) {
     return r;
   };
   // coarse: each known layout; fine: ±2 px around the best one
-  for (const margin of [108, 144, 64, 192]) for (const variant of ['V1', 'V2']) {
+  // Video marks measure ~0.5 opacity at the centre on every clip checked — the V1 shape.
+  for (const margin of [108, 144, 64, 192]) for (const variant of ['V1']) {
     const m = Math.round(margin * k);
     tryAt(variant, W - m - size - rx, H - m - size - ry);
   }
@@ -183,12 +187,12 @@ function knownSparkle(samples, rw, rh, frame) {
     const med = gs[gs.length >> 1];
     if (med > 0.3) g = Math.min(1.3, g * med);
   }
-  g = Math.max(0.85, Math.min(1.1, g));
+  g = Math.max(0.88, Math.min(1.08, g));
   const soft = gauss(best.ref, bw, bh, 0.35);
   for (let i = 0; i < alpha.length; i++) alpha[i] = Math.min(MAX_A, soft[i] * g);
   return {
     found: true, kind: 'sparkle', box: { x: bx, y: by, w: bw, h: bh }, ref: best.ref,
-    alpha, alphaC: gauss(alpha, bw, bh, 0.9), mask: best.dm, score: best.ncc, meanAlpha: g,
+    alpha, alphaC: gauss(alpha, bw, bh, 0.9).map((v) => v * CHROMA), mask: best.dm, score: best.ncc, meanAlpha: g,
   };
 }
 
@@ -276,7 +280,7 @@ function analyzeFree(samples, rw, rh, strict) {
   const { num, den } = fitAlpha(samples, rw, bx, by, bw, bh, mask);
   const alpha = new Float32Array(bw * bh);
   for (let i = 0; i < bw * bh; i++) if (mask[i] && den[i] > 0) alpha[i] = Math.max(0, Math.min(MAX_A, num[i] / den[i]));
-  const alphaC = boxBlur(alpha, bw, bh, 1);
+  const alphaC = boxBlur(alpha, bw, bh, 1).map((v) => v * CHROMA);
 
   let acore = 0, ncore = 0;
   for (let i = 0; i < bw * bh; i++) if (core[i]) { acore += alpha[i]; ncore++; }
@@ -494,7 +498,7 @@ function ringOf(alpha, w, h) {
   const th = gmax * 0.18;
   for (let i = 0; i < w * h; i++) if (gm[i] > th) band[i] = 1;
   const b2 = dilate(band, w, h, 1);
-  for (let i = 0; i < w * h; i++) if (b2[i]) wt[i] = Math.min(1, 0.45 + gm[i] / (gmax * 0.5));
+  for (let i = 0; i < w * h; i++) if (b2[i]) wt[i] = Math.min(0.85, 0.2 + gm[i] / (gmax * 0.6));
   r = { band: b2, wt, any: b2.some((v) => v) };
   ringCache.set(alpha, r);
   return r;
