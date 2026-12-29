@@ -2,7 +2,7 @@
 // demux (mp4box) → decode (WebCodecs) → find + unblend mark (video-core) →
 // encode H.264 (WebCodecs) → mux MP4 with the original audio (mp4-muxer).
 // Everything stays in this tab.
-import { analyze, cleanPatch, frameGain, ready, trackFrame, SEARCH } from './video-core.js';
+import { analyze, cleanPatch, ready, trackFrame, SEARCH } from './video-core.js';
 import { Muxer, ArrayBufferTarget } from './vendor/mp4-muxer.mjs';
 
 const $ = (s) => document.querySelector(s);
@@ -178,9 +178,6 @@ async function processItem(it) {
   const canvas = new OffscreenCanvas(W, H);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const gop = Math.max(1, Math.round(fps * 2));
-  // per-frame strength (fades from/to black dim the mark with the picture)
-  const aS = new Float32Array(det.alpha.length), cS = new Float32Array(det.alpha.length);
-  let gain = 1, gbuf, gFirst = true;
   // AI-upscaled exports redraw the mark each frame (it wobbles): follow it per frame
   const wobbly = det.kind === 'sparkle' && det.score < 0.93, track = {};
   it.debug.wobbly = wobbly;
@@ -196,13 +193,10 @@ async function processItem(it) {
           cleanPatch(img.data, bw, bh, fa.alpha, fa.mask, fa.alphaC);
           ctx.putImageData(img, bx, by);
         } else {
-        const fg = frameGain(img.data, bw, bh, det.alpha, det.mask, gbuf); gbuf = fg.buf;
-        gain = gFirst ? fg.gain : 0.5 * gain + 0.5 * fg.gain; gFirst = false;
-        // only follow the per-frame estimate through real fades; otherwise it is just noise
-        const g = gain < 0.7 ? gain / 0.85 > 1 ? 1 : gain / 0.85 : 1;
-        if (g > 0.04) {
-          let al = det.alpha, ac = det.alphaC;
-          if (g !== 1) { for (let i = 0; i < aS.length; i++) { aS[i] = Math.min(0.9, det.alpha[i] * g); cS[i] = Math.min(0.9, det.alphaC[i] * g); } al = aS; ac = cS; }
+        // (a per-frame strength guess misread busy textures as fades and left the
+        // mark in; the brightness cap in cleanPatch already protects dark frames)
+        {
+          const al = det.alpha, ac = det.alphaC;
           cleanPatch(img.data, bw, bh, al, det.mask, ac);
           ctx.putImageData(img, bx, by);
         }
