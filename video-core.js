@@ -131,12 +131,12 @@ function fitAlpha(samples, rw, bx, by, bw, bh, mask) {
 // 108 or 144 px from the bottom-right corner). Checked against the clip itself.
 function knownSparkle(samples, rw, rh, frame) {
   const { W, H, rx, ry } = frame, k = Math.min(W, H) / 1080;
-  const size = Math.max(24, Math.round(72 * k));
+  const size0 = Math.max(24, Math.round(72 * k));
   const seen = new Set();
   let best = null;
-  const tryAt = (variant, ax, ay) => {
+  const tryAt = (variant, ax, ay, size = size0) => {
     if (ax < 6 || ay < 6 || ax + size + 6 > rw || ay + size + 6 > rh) return null;
-    const key = variant + ax + ',' + ay; if (seen.has(key)) return null; seen.add(key);
+    const key = variant + size + ':' + ax + ',' + ay; if (seen.has(key)) return null; seen.add(key);
     const pad = 6, bx = ax - pad, by = ay - pad, bw = size + 2 * pad, bh = size + 2 * pad;
     const A = alphaFor(variant, size);
     const ref = new Float32Array(bw * bh), mask = new Uint8Array(bw * bh);
@@ -154,7 +154,7 @@ function knownSparkle(samples, rw, rh, frame) {
     }
     const cov = sab - (sa * sb) / n, va = saa - (sa * sa) / n, vb = sbb - (sb * sb) / n;
     const ncc = va > 0 && vb > 0 ? cov / Math.sqrt(va * vb) : 0;
-    const r = { ncc, gain: gd > 0 ? gn / gd : 0, bx, by, bw, bh, ref, dm, variant, ax, ay, num, den };
+    const r = { ncc, gain: gd > 0 ? gn / gd : 0, bx, by, bw, bh, ref, dm, variant, ax, ay, num, den, size };
     if (!best || ncc > best.ncc) best = r;
     return r;
   };
@@ -162,11 +162,19 @@ function knownSparkle(samples, rw, rh, frame) {
   // Video marks measure ~0.5 opacity at the centre on every clip checked — the V1 shape.
   for (const margin of [108, 144, 64, 192]) for (const variant of ['V1']) {
     const m = Math.round(margin * k);
-    tryAt(variant, W - m - size - rx, H - m - size - ry);
+    tryAt(variant, W - m - size0 - rx, H - m - size0 - ry);
   }
   if (best && best.ncc > 0.3) {
     const c = best;
     for (let dy = -2; dy <= 2; dy += 1) for (let dx = -2; dx <= 2; dx += 1) if (Math.abs(dx) + Math.abs(dy) <= 2) tryAt(c.variant, c.ax + dx, c.ay + dy);
+    // size: the mark may be rounded differently at this resolution (keep the corner it hugs)
+    const c2 = best;
+    for (const d of [-3, -2, -1, 1, 2, 3]) {
+      const sz = c2.size + d;
+      for (const [ox, oy] of [[0, 0], [-d, -d], [-Math.round(d / 2), -Math.round(d / 2)]]) tryAt(c2.variant, c2.ax + ox, c2.ay + oy, sz);
+    }
+    const c3 = best;
+    for (let dy = -1; dy <= 1; dy += 1) for (let dx = -1; dx <= 1; dx += 1) tryAt(c3.variant, c3.ax + dx, c3.ay + dy, c3.size);
   }
   if (!best || best.ncc < 0.55 || best.gain < 0.25) return null;
   // sub-pixel: slide the known shape by quarter pixels against the measured map
@@ -206,7 +214,7 @@ function knownSparkle(samples, rw, rh, frame) {
   for (let i = 0; i < alpha.length; i++) alpha[i] = Math.min(MAX_A, soft[i] * g);
   return {
     found: true, kind: 'sparkle', box: { x: bx, y: by, w: bw, h: bh }, ref: best.ref,
-    alpha, alphaC: gauss(alpha, bw, bh, 0.9).map((v) => v * CHROMA), mask: best.dm, score: best.ncc, meanAlpha: g,
+    alpha, alphaC: gauss(alpha, bw, bh, 0.9).map((v) => v * CHROMA), mask: best.dm, score: best.ncc, meanAlpha: g, size: best.size, sub: best.sub,
   };
 }
 
