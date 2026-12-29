@@ -165,11 +165,28 @@ function knownSparkle(samples, rw, rh, frame) {
     for (let dy = -2; dy <= 2; dy += 1) for (let dx = -2; dx <= 2; dx += 1) if (Math.abs(dx) + Math.abs(dy) <= 2) tryAt(c.variant, c.ax + dx, c.ay + dy);
   }
   if (!best || best.ncc < 0.55 || best.gain < 0.25) return null;
-  const g = Math.min(1.3, best.gain), alpha = new Float32Array(best.bw * best.bh);
+  // The least-squares gain is biased by how well the surroundings predict what is
+  // under the mark (static or textured shots). Re-check it frame by frame on the
+  // samples and take the median correction, twice.
+  const { bx, by, bw, bh } = best;
+  let g = Math.min(1.3, best.gain);
+  const alpha = new Float32Array(bw * bh), patch = new Uint8ClampedArray(bw * bh * 4);
+  for (let round = 0; round < 2; round++) {
+    for (let i = 0; i < alpha.length; i++) alpha[i] = Math.min(MAX_A, best.ref[i] * g);
+    const gs = [];
+    let buf;
+    for (const smp of samples) {
+      for (let y = 0; y < bh; y++) patch.set(smp.subarray(((by + y) * rw + bx) * 4, ((by + y) * rw + bx + bw) * 4), y * bw * 4);
+      const fg = frameGain(patch, bw, bh, alpha, best.dm, buf); buf = fg.buf; gs.push(fg.gain);
+    }
+    gs.sort((p, q) => p - q);
+    const med = gs[gs.length >> 1];
+    if (med > 0.3) g = Math.min(1.3, g * med);
+  }
   for (let i = 0; i < alpha.length; i++) alpha[i] = Math.min(MAX_A, best.ref[i] * g);
   return {
-    found: true, kind: 'sparkle', box: { x: best.bx, y: best.by, w: best.bw, h: best.bh },
-    alpha, alphaC: boxBlur(alpha, best.bw, best.bh, 1), mask: best.dm, score: best.ncc, meanAlpha: g,
+    found: true, kind: 'sparkle', box: { x: bx, y: by, w: bw, h: bh },
+    alpha, alphaC: globalThis.__chromaBlur ? boxBlur(alpha, bw, bh, 1) : alpha.slice(), mask: best.dm, score: best.ncc, meanAlpha: g,
   };
 }
 

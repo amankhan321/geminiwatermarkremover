@@ -190,7 +190,8 @@ async function processItem(it) {
         const img = ctx.getImageData(bx, by, bw, bh);
         const fg = frameGain(img.data, bw, bh, det.alpha, det.mask, gbuf); gbuf = fg.buf;
         gain = gFirst ? fg.gain : 0.5 * gain + 0.5 * fg.gain; gFirst = false;
-        const g = Math.abs(gain - 1) < 0.12 ? 1 : gain;
+        // only follow the per-frame estimate through real fades; otherwise it is just noise
+        const g = gain < 0.7 ? gain / 0.85 > 1 ? 1 : gain / 0.85 : 1;
         if (g > 0.04) {
           let al = det.alpha, ac = det.alphaC;
           if (g !== 1) { for (let i = 0; i < aS.length; i++) { aS[i] = Math.min(0.9, det.alpha[i] * g); cS[i] = Math.min(0.9, det.alphaC[i] * g); } al = aS; ac = cS; }
