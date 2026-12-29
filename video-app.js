@@ -2,7 +2,7 @@
 // demux (mp4box) → decode (WebCodecs) → find + unblend mark (video-core) →
 // encode H.264 (WebCodecs) → mux MP4 with the original audio (mp4-muxer).
 // Everything stays in this tab.
-import { analyze, cleanPatch, ready, trackFrame, SEARCH } from './video-core.js';
+import { analyze, cleanPatch, frameGain, ready, trackFrame, SEARCH } from './video-core.js';
 import { Muxer, ArrayBufferTarget } from './vendor/mp4-muxer.mjs';
 
 const $ = (s) => document.querySelector(s);
@@ -178,6 +178,8 @@ async function processItem(it) {
   const canvas = new OffscreenCanvas(W, H);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const gop = Math.max(1, Math.round(fps * 2));
+  const aS = new Float32Array(det.alpha.length), cS = new Float32Array(det.alpha.length);
+  let gain = 1, gbuf, gFirst = true;
   // AI-upscaled exports redraw the mark each frame (it wobbles): follow it per frame
   const wobbly = det.kind === 'sparkle' && det.score < 0.93, track = {};
   it.debug.wobbly = wobbly;
@@ -193,10 +195,15 @@ async function processItem(it) {
           cleanPatch(img.data, bw, bh, fa.alpha, fa.mask, fa.alphaC);
           ctx.putImageData(img, bx, by);
         } else {
-        // (a per-frame strength guess misread busy textures as fades and left the
-        // mark in; the brightness cap in cleanPatch already protects dark frames)
+        // The mark's strength can drift inside a clip. Follow it slowly (heavy
+        // smoothing, so busy textures don't make it flicker).
         {
-          const al = det.alpha, ac = det.alphaC;
+          const fg = frameGain(img.data, bw, bh, det.alpha, det.mask, gbuf); gbuf = fg.buf;
+          const gi = Math.max(0.3, Math.min(1.2, fg.gain));
+          gain = gFirst ? gi : gain + (gi - gain) * 0.12; gFirst = false;
+          const g = Math.abs(gain - 1) < 0.08 ? 1 : Math.max(0.35, Math.min(1.12, gain));
+          let al = det.alpha, ac = det.alphaC;
+          if (g !== 1) { for (let i = 0; i < aS.length; i++) { aS[i] = Math.min(0.9, det.alpha[i] * g); cS[i] = Math.min(0.9, det.alphaC[i] * g); } al = aS; ac = cS; }
           cleanPatch(img.data, bw, bh, al, det.mask, ac);
           ctx.putImageData(img, bx, by);
         }
