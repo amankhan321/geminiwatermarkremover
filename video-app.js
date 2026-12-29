@@ -2,7 +2,7 @@
 // demux (mp4box) → decode (WebCodecs) → find + unblend mark (video-core) →
 // encode H.264 (WebCodecs) → mux MP4 with the original audio (mp4-muxer).
 // Everything stays in this tab.
-import { analyze, cleanPatch, frameGain, ready, tune, SEARCH } from './video-core.js';
+import { analyze, cleanPatch, frameGain, ready, SEARCH } from './video-core.js';
 import { Muxer, ArrayBufferTarget } from './vendor/mp4-muxer.mjs';
 
 const $ = (s) => document.querySelector(s);
@@ -145,9 +145,6 @@ async function processItem(it) {
     it.status = 'skipped'; it.msg = 'No Veo / Gemini watermark found — left untouched';
     return;
   }
-  setP(0.17, 'Fitting the mark to this clip…'); await sleep(0);
-  tune(det, samples, rw);
-  it.debug.tuned = det.tuned;
   const bx = rx + det.box.x, by = ry + det.box.y, bw = det.box.w, bh = det.box.h;
   it.box = { x: bx, y: by, w: bw, h: bh };
   if (firstFrame) makePreview(it, firstFrame, W, H, det);

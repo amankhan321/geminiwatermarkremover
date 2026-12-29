@@ -183,10 +183,12 @@ function knownSparkle(samples, rw, rh, frame) {
     const med = gs[gs.length >> 1];
     if (med > 0.3) g = Math.min(1.3, g * med);
   }
-  for (let i = 0; i < alpha.length; i++) alpha[i] = Math.min(MAX_A, best.ref[i] * g);
+  g = Math.max(0.85, Math.min(1.1, g));
+  const soft = gauss(best.ref, bw, bh, 0.35);
+  for (let i = 0; i < alpha.length; i++) alpha[i] = Math.min(MAX_A, soft[i] * g);
   return {
     found: true, kind: 'sparkle', box: { x: bx, y: by, w: bw, h: bh }, ref: best.ref,
-    alpha, alphaC: globalThis.__chromaBlur ? boxBlur(alpha, bw, bh, 1) : alpha.slice(), mask: best.dm, score: best.ncc, meanAlpha: g,
+    alpha, alphaC: gauss(alpha, bw, bh, 0.9), mask: best.dm, score: best.ncc, meanAlpha: g,
   };
 }
 
@@ -312,6 +314,7 @@ export function cleanPatch(patch, w, h, alpha, mask, alphaC = alpha) {
     patch[j] = r; patch[j + 1] = g; patch[j + 2] = b; // Uint8Clamped rounds + clamps
   }
   polish(patch, w, h, alpha, mask);
+  healEdges(patch, w, h, alpha);
 }
 
 // Codec damage: the unblend amplifies compression ringing by 1/(1-a).
@@ -471,4 +474,38 @@ export function tune(det, samples, rw) {
   det.alpha = aY; det.alphaC = aC; det.mask = mask;
   det.tuned = { g: +best.g.toFixed(3), sig: best.sig, dx: best.dx, dy: best.dy, gc: bc.gc, sc: bc.sc };
   return det;
+}
+
+// Compression smears the mark's outline, so a thin ring survives any unblend.
+// Find the ring (where the mark's opacity changes fast) and rebuild it from the
+// cleaned pixels on both sides of it.
+const ringCache = new WeakMap();
+function ringOf(alpha, w, h) {
+  let r = ringCache.get(alpha);
+  if (r) return r;
+  const wt = new Float32Array(w * h), band = new Uint8Array(w * h);
+  let gmax = 0;
+  const gm = new Float32Array(w * h);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x;
+    gm[i] = Math.hypot(alpha[i + 1] - alpha[i - 1], alpha[i + w] - alpha[i - w]) / 2;
+    if (gm[i] > gmax) gmax = gm[i];
+  }
+  const th = gmax * 0.18;
+  for (let i = 0; i < w * h; i++) if (gm[i] > th) band[i] = 1;
+  const b2 = dilate(band, w, h, 1);
+  for (let i = 0; i < w * h; i++) if (b2[i]) wt[i] = Math.min(1, 0.45 + gm[i] / (gmax * 0.5));
+  r = { band: b2, wt, any: b2.some((v) => v) };
+  ringCache.set(alpha, r);
+  return r;
+}
+function healEdges(patch, w, h, alpha) {
+  if (globalThis.__noHeal) return;
+  const { band, wt, any } = ringOf(alpha, w, h);
+  if (!any) return;
+  const fill = new Float32Array(w * h);
+  for (let ch = 0; ch < 3; ch++) {
+    fillChannel(patch, w, h, band, ch, fill, 24);
+    for (let i = 0; i < w * h; i++) if (band[i]) patch[i * 4 + ch] = patch[i * 4 + ch] * (1 - wt[i]) + fill[i] * wt[i];
+  }
 }
