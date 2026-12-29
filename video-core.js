@@ -313,7 +313,7 @@ function analyzeFree(samples, rw, rh, strict) {
 }
 
 /** Clean one frame patch in place (RGBA, box-sized). `alphaC` = chroma alpha (defaults to alpha). */
-export function cleanPatch(patch, w, h, alpha, mask, alphaC = alpha) {
+export function cleanPatch(patch, w, h, alpha, mask, alphaC = alpha, opts = {}) {
   let needFill = false;
   for (let i = 0; i < w * h; i++) if (alpha[i] > FILL_FROM) { needFill = true; break; }
   let fills = null;
@@ -345,7 +345,7 @@ export function cleanPatch(patch, w, h, alpha, mask, alphaC = alpha) {
     patch[j] = r; patch[j + 1] = g; patch[j + 2] = b; // Uint8Clamped rounds + clamps
   }
   polish(patch, w, h, alpha, mask);
-  healEdges(patch, w, h, alpha);
+  healEdges(patch, w, h, alpha, opts.strongHeal);
 }
 
 // Codec damage: the unblend amplifies compression ringing by 1/(1-a).
@@ -511,8 +511,8 @@ export function tune(det, samples, rw) {
 // Find the ring (where the mark's opacity changes fast) and rebuild it from the
 // cleaned pixels on both sides of it.
 const ringCache = new WeakMap();
-function ringOf(alpha, w, h) {
-  let r = ringCache.get(alpha);
+function ringOf(alpha, w, h, strong) {
+  let r = strong ? null : ringCache.get(alpha);
   if (r) return r;
   const wt = new Float32Array(w * h), band = new Uint8Array(w * h);
   let gmax = 0;
@@ -524,15 +524,14 @@ function ringOf(alpha, w, h) {
   }
   const th = gmax * 0.18;
   for (let i = 0; i < w * h; i++) if (gm[i] > th) band[i] = 1;
-  const b2 = dilate(band, w, h, 1);
-  for (let i = 0; i < w * h; i++) if (b2[i]) wt[i] = Math.min(0.85, 0.2 + gm[i] / (gmax * 0.6));
+  const b2 = dilate(band, w, h, strong ? 2 : 1);
+  for (let i = 0; i < w * h; i++) if (b2[i]) wt[i] = strong ? 1 : Math.min(0.85, 0.2 + gm[i] / (gmax * 0.6));
   r = { band: b2, wt, any: b2.some((v) => v) };
-  ringCache.set(alpha, r);
+  if (!strong) ringCache.set(alpha, r);
   return r;
 }
-function healEdges(patch, w, h, alpha) {
-  if (globalThis.__noHeal) return;
-  const { band, wt, any } = ringOf(alpha, w, h);
+function healEdges(patch, w, h, alpha, strong) {
+  const { band, wt, any } = ringOf(alpha, w, h, strong);
   if (!any) return;
   const fill = new Float32Array(w * h);
   for (let ch = 0; ch < 3; ch++) {
