@@ -330,8 +330,13 @@ export function cleanPatch(patch, w, h, alpha, mask, alphaC = alpha) {
     let Y = 0.299 * R + 0.587 * G + 0.114 * B;
     let Cb = 128 - 0.168736 * R - 0.331264 * G + 0.5 * B;
     let Cr = 128 + 0.5 * R - 0.418688 * G - 0.081312 * B;
-    Y = (Y - a * 255) / (1 - a);
-    const kc = 1 / (1 - ac); Cb = 128 + (Cb - 128) * kc; Cr = 128 + (Cr - 128) * kc;
+    // A white blend can never leave a pixel darker than 255·a. Where it is, the
+    // estimate is too strong here (mark moved, codec smear): cap it, no black holes.
+    let ay = a, acc = ac;
+    const cap = Math.max(0, (Y - 6) / 255);
+    if (ay > cap) { const f = a > 0 ? cap / a : 0; ay = cap; acc = ac * f; }
+    Y = (Y - ay * 255) / (1 - ay);
+    const kc = 1 / (1 - acc); Cb = 128 + (Cb - 128) * kc; Cr = 128 + (Cr - 128) * kc;
     let r = Y + 1.402 * (Cr - 128), g = Y - 0.344136 * (Cb - 128) - 0.714136 * (Cr - 128), b = Y + 1.772 * (Cb - 128);
     if (needFill && a > FILL_FROM) {
       const t = Math.min(1, (a - FILL_FROM) / (MAX_A - FILL_FROM));
@@ -545,7 +550,7 @@ export function trackFrame(patch, w, h, det, state) {
   const P = w * h, shape = det.shape;
   if (!state.shifts) {
     state.shifts = [];
-    for (let dy = -1.5; dy <= 1.5; dy += 0.5) for (let dx = -1.5; dx <= 1.5; dx += 0.5) state.shifts.push({ dx, dy, T: shift(shape, w, h, dx, dy) });
+    for (let dy = -1; dy <= 1; dy += 0.5) for (let dx = -1; dx <= 1; dx += 0.5) state.shifts.push({ dx, dy, T: shift(shape, w, h, dx, dy) });
     state.hard = dilate(det.mask, w, h, 2);
     state.lum = new Uint8ClampedArray(P * 4); state.fill = new Float32Array(P);
     state.sx = 0; state.sy = 0; state.g = det.meanAlpha; state.n = 0;
@@ -563,9 +568,9 @@ export function trackFrame(patch, w, h, det, state) {
     if (!best || r < best.r) best = { s, g, r };
   }
   // smooth: position and strength move a little between frames, not jump
-  const k = state.n++ ? 0.5 : 1;
+  const k = state.n++ ? 0.35 : 1;
   state.sx += (best.s.dx - state.sx) * k; state.sy += (best.s.dy - state.sy) * k;
-  const gClamp = Math.max(det.meanAlpha * 0.6, Math.min(det.meanAlpha * 1.25, best.g));
+  const gClamp = Math.max(det.meanAlpha * 0.75, Math.min(det.meanAlpha * 1.1, best.g));
   state.g += (gClamp - state.g) * k;
   const T = shift(shape, w, h, state.sx, state.sy);
   const alpha = new Float32Array(P);
