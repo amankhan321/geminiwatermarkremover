@@ -209,7 +209,7 @@ function knownSparkle(samples, rw, rh, frame) {
     const med = gs[gs.length >> 1];
     if (med > 0.3) g = Math.min(1.3, g * med);
   }
-  g = Math.max(0.88, Math.min(1.08, g));
+  g = Math.max(0.5, Math.min(1.15, g));
   const soft = gauss(best.ref, bw, bh, 0.35);
   for (let i = 0; i < alpha.length; i++) alpha[i] = Math.min(MAX_A, soft[i] * g);
   return {

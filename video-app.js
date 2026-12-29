@@ -193,7 +193,7 @@ async function processItem(it) {
         const img = ctx.getImageData(bx, by, bw, bh);
         if (wobbly) {
           const fa = trackFrame(img.data, bw, bh, det, track);
-          cleanPatch(img.data, bw, bh, fa.alpha, fa.mask, fa.alphaC, { strongHeal: true });
+          cleanPatch(img.data, bw, bh, fa.alpha, fa.mask, fa.alphaC);
           ctx.putImageData(img, bx, by);
         } else {
         const fg = frameGain(img.data, bw, bh, det.alpha, det.mask, gbuf); gbuf = fg.buf;
